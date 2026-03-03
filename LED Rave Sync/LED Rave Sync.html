@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>LED Rave Sync Visualizer</title>
+    <style>ç
+      body {
+        margin: 0;
+        background: black;
+        font-family: sans-serif;
+        color: #fff;
+        overflow: hidden;
+      }
+      #controls {
+        position: fixed;
+        top: 10px;
+        left: 50%;
+        transform: translateX(-50%);
+        background: rgba(0, 0, 0, 0.6);
+        padding: 10px 20px;
+        border-radius: 8px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        z-index: 10;
+      }
+      #controls > div {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+      }
+      button,
+      select,
+      input[type="range"] {
+        margin-top: 4px;
+        padding: 6px 10px;
+        border: none;
+        border-radius: 4px;
+        cursor: pointer;
+      }
+      button {
+        background: #ff0066;
+        color: #fff;
+      }
+      input[type="range"] {
+        width: 100px;
+      }
+      #soundControls {
+        position: fixed;
+        bottom: 10px;
+        left: 50%;
+        transform: translateX(-50%);
+        background: rgba(0, 0, 0, 0.6);
+        padding: 10px 20px;
+        border-radius: 8px;
+        display: flex;
+        gap: 10px;
+        z-index: 10;
+      }
+      #soundControls button {
+        padding: 8px 12px;
+      }
+      #loading {
+        position: fixed;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        background: rgba(0, 0, 0, 0.8);
+        padding: 20px;
+        border-radius: 8px;
+        display: none;
+        z-index: 20;
+      }
+      #canvas {
+        display: block;
+        width: 100vw;
+        height: 100vh;
+      }
+    </style>
+  </head>
+  <body>
+    <!-- Main Controls -->
+    <div id="controls">
+      <div>
+        <button id="micBtn">🎤 Mic</button>
+        <button id="demoBtn">▶ Demo</button>
+      </div>
+      <div>
+        <label>Beat Sensitivity</label>
+        <input
+          type="range"
+          id="beatSensitivity"
+          min="0.5"
+          max="3"
+          step="0.1"
+          value="1.5"
+        />
+      </div>
+      <div>
+        <label>Visual Mode</label>
+        <select id="effectMode">
+          <option value="eq">📊 EQ</option>
+          <option value="wave">〰️ Wave</option>
+          <option value="beat">💥 Beat</option>
+          <option value="strobe">⚡ Strobe</option>
+          <option value="spiral">🌀 Spiral</option>
+          <option value="rain">🌧️ Rain</option>
+          <option value="flash">✨ Flash</option>
+        </select>
+      </div>
+      <div>
+        <label>Color Theme</label>
+        <select id="colorTheme">
+          <option value="rainbow">Rainbow</option>
+          <option value="fire">Fire</option>
+          <option value="ocean">Ocean</option>
+          <option value="neon">Neon</option>
+          <option value="matrix">Matrix</option>
+          <option value="cyber">Cyber</option>
+        </select>
+      </div>
+      <div>
+        <label>Load Audio</label>
+        <input type="file" id="audioFileInput" accept="audio/*" />
+      </div>
+      <div>
+        <button id="fullscreenBtn">Fullscreen</button>
+        <button id="saveBtn">Save</button>
+        <button id="exitBtn">Exit</button>
+      </div>
+    </div>
+
+    <!-- Sound Controls -->
+    <div id="soundControls">
+      <button id="playBtn">▶ Play</button>
+      <button id="pauseBtn">⏸ Pause</button>
+      <button id="stopBtn">⏹ Stop</button>
+      <button id="exitSoundBtn">🚪 Exit</button>
+    </div>
+
+    <!-- Loading overlay -->
+    <div id="loading">Loading audio...</div>
+
+    <!-- Canvas for visual effects -->
+    <canvas id="canvas"></canvas>
+
+    <script>
+      const canvas = document.getElementById("canvas");
+      const ctx = canvas.getContext("2d");
+
+      // Controls
+      const micBtn = document.getElementById("micBtn");
+      const demoBtn = document.getElementById("demoBtn");
+      const beatSensitivityInput = document.getElementById("beatSensitivity");
+      const effectModeSelect = document.getElementById("effectMode");
+      const colorThemeSelect = document.getElementById("colorTheme");
+      const fullscreenBtn = document.getElementById("fullscreenBtn");
+      const saveBtn = document.getElementById("saveBtn");
+      const exitBtn = document.getElementById("exitBtn");
+      const loadAudioInput = document.getElementById("audioFileInput");
+      const playBtn = document.getElementById("playBtn");
+      const pauseBtn = document.getElementById("pauseBtn");
+      const stopBtn = document.getElementById("stopBtn");
+      const exitSoundBtn = document.getElementById("exitSoundBtn");
+      const loadingOverlay = document.getElementById("loading");
+
+      // Variables
+      let audioCtx, analyser, source;
+      let dataArray, bufferLength;
+      let isMicActive = false;
+      let isDemo = false;
+      let animationId;
+      let mode = effectModeSelect.value;
+      let colorTheme = colorThemeSelect.value;
+      let beatSensitivity = parseFloat(beatSensitivityInput.value);
+      let currentAudio = null;
+      let audioElement = new Audio();
+      let isPlayingAudio = false;
+
+      // Resize canvas
+      function resize() {
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+      }
+      window.addEventListener("resize", resize);
+      resize();
+
+      // Load saved settings
+      window.onload = () => {
+        const saved = localStorage.getItem("raveSettings");
+        if (saved) {
+          const settings = JSON.parse(saved);
+          effectModeSelect.value = settings.effectMode;
+          colorThemeSelect.value = settings.colorTheme;
+          beatSensitivityInput.value = settings.beatSensitivity;
+          mode = settings.effectMode;
+          colorTheme = settings.colorTheme;
+          beatSensitivity = settings.beatSensitivity;
+        }
+      };
+
+      // Update settings
+      effectModeSelect.addEventListener("change", () => {
+        mode = effectModeSelect.value;
+      });
+      colorThemeSelect.addEventListener("change", () => {
+        colorTheme = colorThemeSelect.value;
+      });
+      beatSensitivityInput.addEventListener("input", () => {
+        beatSensitivity = parseFloat(beatSensitivityInput.value);
+      });
+
+      // Microphone input
+      document.getElementById("micBtn").onclick = async () => {
+        if (isMicActive) {
+          if (audioCtx) await audioCtx.close();
+          isMicActive = false;
+          cancelAnimationFrame(animationId);
+          ctx.fillStyle = "black";
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          return;
+        }
+        try {
+          audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+          const stream = await navigator.mediaDevices.getUserMedia({
+            audio: true,
+          });
+          source = audioCtx.createMediaStreamSource(stream);
+          analyser = audioCtx.createAnalyser();
+          source.connect(analyser);
+          analyser.fftSize = 256;
+          bufferLength = analyser.fftSize;
+          dataArray = new Uint8Array(bufferLength);
+          isMicActive = true;
+          if (animationId) cancelAnimationFrame(animationId);
+          animate();
+        } catch (e) {
+          alert("Mic access denied or not available.");
+        }
+      };
+
+      // Demo mode
+      document.getElementById("demoBtn").onclick = () => {
+        isDemo = true;
+        if (animationId) cancelAnimationFrame(animationId);
+        animate();
+      };
+
+      // Load audio file
+      loadAudioInput.onchange = () => {
+        const file = loadAudioInput.files[0];
+        if (file) {
+          showLoading(true);
+          if (currentAudio) {
+            currentAudio.pause();
+            currentAudio.src = "";
+            currentAudio = null;
+          }
+          const reader = new FileReader();
+          reader.onload = () => {
+            const url = URL.createObjectURL(file);
+            currentAudio = new Audio();
+            currentAudio.src = url;
+            currentAudio.loop = false;
+            currentAudio.onloadeddata = () => {
+              showLoading(false);
+              setupAudioContextForAudio(currentAudio);
+            };
+          };
+          reader.readAsArrayBuffer(file);
+        }
+      };
+
+      function showLoading(show) {
+        loadingOverlay.style.display = show ? "block" : "none";
+      }
+
+      function setupAudioContextForAudio(audio) {
+        if (audioCtx) audioCtx.close();
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const track = audioCtx.createMediaElementSource(audio);
+        analyser = audioCtx.createAnalyser();
+        track.connect(analyser);
+        analyser.connect(audioCtx.destination);
+        dataArray = new Uint8Array(analyser.fftSize);
+        audio.onplay = () => {
+          isPlayingAudio = true;
+          if (animationId) cancelAnimationFrame(animationId);
+          animate();
+        };
+        audio.onpause = () => {
+          isPlayingAudio = false;
+          cancelAnimationFrame(animationId);
+        };
+        audio.onended = () => {
+          isPlayingAudio = false;
+          cancelAnimationFrame(animationId);
+        };
+      }
+
+      // Playback controls
+      document.getElementById("playBtn").onclick = () => {
+        if (currentAudio) currentAudio.play();
+      };
+      document.getElementById("pauseBtn").onclick = () => {
+        if (currentAudio) currentAudio.pause();
+      };
+      document.getElementById("stopBtn").onclick = () => {
+        if (currentAudio) {
+          currentAudio.pause();
+          currentAudio.currentTime = 0;
+        }
+      };
+      document.getElementById("exitSoundBtn").onclick = () => {
+        if (currentAudio) {
+          currentAudio.pause();
+          currentAudio.src = "";
+          currentAudio = null;
+          isPlayingAudio = false;
+          cancelAnimationFrame(animationId);
+          ctx.fillStyle = "black";
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+        }
+      };
+
+      // Save settings
+      document.getElementById("saveBtn").onclick = () => {
+        const settings = {
+          effectMode: mode,
+          colorTheme: colorTheme,
+          beatSensitivity: beatSensitivity,
+        };
+        localStorage.setItem("raveSettings", JSON.stringify(settings));
+        alert("Settings saved!");
+      };
+
+      // Fullscreen
+      fullscreenBtn.onclick = () => {
+        if (!document.fullscreenElement) {
+          document.documentElement.requestFullscreen();
+        } else {
+          document.exitFullscreen();
+        }
+      };
+
+      // Exit
+      document.getElementById("exitBtn").onclick = () => {
+        location.reload();
+      };
+
+      // Particles setup
+      const particles = [];
+      for (let i = 0; i < 300; i++) {
+        particles.push({
+          x: Math.random() * window.innerWidth,
+          y: Math.random() * window.innerHeight,
+          size: Math.random() * 2 + 1,
+          speedX: (Math.random() - 0.5) * 1.5,
+          speedY: (Math.random() - 0.5) * 1.5,
+          hue: Math.random() * 360,
+          alpha: Math.random() * 0.5 + 0.5,
+        });
+      }
+      let hueShift = 0;
+
+      // Get current audio data
+      function getAudioData() {
+        if (isMicActive && analyser) {
+          analyser.getByteFrequencyData(dataArray);
+          return dataArray;
+        } else if (isDemo) {
+          const fakeData = new Uint8Array(bufferLength);
+          for (let i = 0; i < bufferLength; i++) {
+            fakeData[i] = Math.abs(Math.sin(Date.now() * 0.001 + i)) * 255;
+          }
+          return fakeData;
+        } else if (currentAudio && isPlayingAudio) {
+          analyser.getByteFrequencyData(dataArray);
+          return dataArray;
+        }
+        return new Uint8Array(bufferLength);
+      }
+
+      // Animation loop
+      let flashActive = false;
+      function triggerFlash() {
+        flashActive = true;
+        setTimeout(() => {
+          flashActive = false;
+        }, 100);
+      }
+
+      function animate() {
+        if (!isMicActive && !isDemo && (!currentAudio || !isPlayingAudio)) {
+          ctx.fillStyle = "black";
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          return;
+        }
+        animationId = requestAnimationFrame(animate);
+        const data = getAudioData();
+
+        const bass = Math.max(...data.slice(0, data.length / 3));
+        const mid = Math.max(
+          ...data.slice(data.length / 3, (2 * data.length) / 3)
+        );
+        const treble = Math.max(...data.slice((2 * data.length) / 3));
+
+        ctx.fillStyle = "black";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        // Example visual effect based on bass
+        if (mode === "beat" && bass > 180 * beatSensitivity) {
+          ctx.strokeStyle = `hsl(${(hueShift + 180) % 360}, 100%, 70%)`;
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(canvas.width, canvas.height);
+          ctx.moveTo(canvas.width, 0);
+          ctx.lineTo(0, canvas.height);
+          ctx.stroke();
+          ctx.globalAlpha = 0.3;
+          ctx.fillStyle = "white";
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.globalAlpha = 1;
+          triggerFlash();
+        }
+
+        // Additional effects based on mode and theme can be added here
+
+        // Example: simple rainbow background
+        if (colorTheme === "rainbow") {
+          ctx.fillStyle = `hsl(${hueShift % 360}, 100%, 50%)`;
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+        }
+        hueShift += 1;
+      }
+
+      // Optional: implement your visual effeca
